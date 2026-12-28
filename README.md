@@ -42,7 +42,7 @@ royal-caribbean-cli check --sailing 2246 --no-save --json
 
 A lower price than onboard can still be higher than last week. Compare the same product and unit. Never apply a percentage or second-guest offer a second time. An absent offer does not prove a sellout.
 
-The CLI does not run in the background. Invoke it from the agent when needed. To retain comparisons across container restarts, mount a private persistent volume at the CLI’s [data directory](SECURITY.md#local-state). One saved comparison per sailing is sufficient.
+The CLI does not run in the background. Before scheduling repeat checks, review [CruiseMeter’s access guidance](#cruisemeter-access-and-scheduled-checks). To retain comparisons across container restarts, mount a private persistent volume at the CLI’s [data directory](SECURITY.md#local-state). One saved comparison per sailing is sufficient.
 
 ## Cabin fares
 
@@ -98,6 +98,16 @@ openclaw skills info royal-caribbean-cli --json
 
 Look for `eligible: true`. The ClawHub bundle contains instructions and reference docs. It does not install an executable, change schedules or set up accounts. Try asking your agent “Check drink package promotions on my sailing, show the per-guest amount and price for the whole cruise, and tell me when the source checked.”
 
+## CruiseMeter access and scheduled checks
+
+[CruiseMeter’s AI Assistants guide](https://cruisemeter.com/ai-assistants) describes anonymous price lookups through remote MCP. CruiseMeter requires an account for alerts it hosts. This CLI compares prices locally.
+
+On December 28, 2026, CruiseMeter support explained that it blocks requests showing signs of bot evasion, bulk scraping or malicious activity. Its example involved VPN or proxy services using many residential IP addresses to evade rate limits. The reply did not describe a blanket ban on managed proxies.
+
+**CruiseMeter did not explicitly approve this Rust client or a daily schedule.** The reply left registration requirements and request limits open. A successful lookup alone does not establish permission for recurring checks.
+
+One `check --sailing ID` covers all listed add-ons for that sailing and skips the [ship directory and calendar](docs/API_NOTES.md#sailing-discovery). The [0.1.1 client](src/client.rs) identifies itself by name and version. A successful check normally sends four sequential HTTPS POSTs. The first two initialize MCP. The next two call `get_sailing` and `get_sailing_add_ons`.
+
 ## Managed networks
 
 Version 0.1.1 supports HTTP and HTTPS CONNECT proxies. Keep the proxy and trusted CA settings supplied by your operator. Where a proxy is mandatory, ensure the **agent process** inherits `ROYAL_CARIBBEAN_REQUIRE_PROXY=1` for every invocation. This prevents a direct connection if the process loses its proxy setting.
@@ -111,7 +121,12 @@ This local check reads the route and trusted roots. It prints no proxy addresses
 
 Only where approved, `royal-caribbean-cli doctor --online --json` tests the [MCP handshake](docs/API_NOTES.md#connectivity). It sends no sailing or price request. A successful handshake does not guarantee access to price tools.
 
-**If a request receives HTTP 403, stop.** A `proxy_connect` error means the tunnel failed. An `access_denied` error means the HTTPS request received a denial from the service or a network intermediary. Ask the operator to verify the destination, method, time and status. Contact [CruiseMeter](https://cruisemeter.com/ai-assistants) if the operator confirms that it forwarded the request. Keep the approved route and certificate verification intact. Never use an alternate route, manufacture a baseline or interpret an access error as zero offers.
+In one managed environment, a separate curl diagnostic received HTTP 403 after CONNECT succeeded. A later CLI price check succeeded through the required proxy with TLS verification enabled. The cause of the earlier denial remains unknown.
+
+- **HTTP 403 — stop.** A `proxy_connect` error means the tunnel failed. An `access_denied` error means the service or a network intermediary denied the HTTPS request. Ask the operator to verify the destination, method, time and status. Contact [CruiseMeter](https://cruisemeter.com/ai-assistants) if the operator confirms it forwarded the request.
+- **HTTP 429 (`rate_limited`) — pause.** Respect the provider’s limits and avoid immediate retries.
+
+Keep the approved route, client identity and TLS verification intact. Preserve the previous baseline. Never manufacture a baseline or interpret an access error as zero offers.
 
 ## Development
 
