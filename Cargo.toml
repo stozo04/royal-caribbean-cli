@@ -1,0 +1,29 @@
+[package]
+name = "royal-caribbean-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Read public Royal Caribbean add-on promotions and compare prices for one sailing"
+license = "MIT"
+repository = "https://github.com/stozo04/royal-caribbean-cli"
+publish = false
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+dirs = "7"
+scraper = { version = "0.29", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+ureq = { version = "3.6", features = ["json"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process", "fs"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "forbid"
