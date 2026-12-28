@@ -11,10 +11,7 @@ mod state;
 
 use clap::{Parser, error::ErrorKind};
 use serde_json::json;
-use std::{
-    io::{self, Write},
-    process::ExitCode,
-};
+use std::{io, process::ExitCode};
 
 use crate::{cli::Cli, error::Error};
 
@@ -64,21 +61,11 @@ fn main() -> ExitCode {
         Ok(out) => out,
         Err(err) => return fail(err, cli.json),
     };
-    let mut out = io::stdout().lock();
-    let result = if cli.json {
-        report.data["schema_version"] = json!(SCHEMA);
-        report.data["command"] = json!(cli.command.name());
-        writeln!(out, "{}", report.data)
-    } else {
-        report
-            .lines
-            .iter()
-            .try_for_each(|line| writeln!(out, "{}", prices::clean(line)))
-    };
-    match result {
+    report.data["schema_version"] = json!(SCHEMA);
+    report.data["command"] = json!(cli.command.name());
+    match report.deliver(io::stdout().lock(), cli.json) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(_) => fail(Error::new(1, "output", "Could not write output."), cli.json),
+        Err(error) => fail(error, cli.json),
     }
 }
 

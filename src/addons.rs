@@ -176,12 +176,18 @@ impl Addons {
     }
 }
 
+impl Offers {
+    pub fn effective_category(&self, promotions: bool) -> Category {
+        self.category.unwrap_or(if promotions {
+            Category::Packages
+        } else {
+            Category::All
+        })
+    }
+}
+
 pub fn filter<'a>(items: &'a [Quote], args: &Offers, promotions: bool) -> Vec<&'a Quote> {
-    let category = args.category.unwrap_or(if promotions {
-        Category::Packages
-    } else {
-        Category::All
-    });
+    let category = args.effective_category(promotions);
     let query = args.query.as_ref().map(|q| q.to_lowercase());
     items
         .iter()

@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::io::Write;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     error::{Error, Result},
     fares,
     prices::{self, Sailing, dollars},
-    state::State,
+    state::{PendingSave, State},
 };
 
 const VERIFY: &str = "Public USD prices from CruiseMeter. Confirm eligibility and final totals with Royal Caribbean.";
@@ -21,11 +22,37 @@ const ADDON_UNIT: &str = "Use the unit on each item. The displayed price already
 pub struct Report {
     pub data: Value,
     pub lines: Vec<String>,
+    pending: Option<PendingSave>,
 }
 
 impl Report {
     fn new(data: Value, lines: Vec<String>) -> Self {
-        Self { data, lines }
+        Self {
+            data,
+            lines,
+            pending: None,
+        }
+    }
+
+    pub fn deliver(self, mut out: impl Write, json: bool) -> Result<()> {
+        let result = if json {
+            writeln!(out, "{}", self.data)
+        } else {
+            self.lines
+                .iter()
+                .try_for_each(|line| writeln!(out, "{}", prices::clean(line)))
+        };
+        result.and_then(|_| out.flush()).map_err(|_| {
+            Error::new(
+                1,
+                "output",
+                "Could not write the full result. The baseline was kept.",
+            )
+        })?;
+        if let Some(pending) = self.pending {
+            pending.commit()?;
+        }
+        Ok(())
     }
 
     fn priced(mut self, url: String, collected: &str, fare: bool) -> Result<Self> {
@@ -84,6 +111,14 @@ impl Command {
         trip.resolve().map(Some)
     }
 
+    fn guests(&self) -> u8 {
+        match self {
+            Self::Fares { guests, .. } | Self::FareDrops { guests, .. } => *guests,
+            Self::Check { guests, .. } => guests.unwrap_or(2),
+            _ => 2,
+        }
+    }
+
     fn plan(&self, target: &Option<Target>) -> Report {
         let mut requests = Vec::new();
         if matches!(self, Self::Ships | Self::Sailings { .. })
@@ -110,8 +145,33 @@ impl Command {
             requests.push(json!({"method":"POST","url":MCP,"initialize":true,"tools":tools}));
         }
         let save = matches!(self, Self::Check { no_save: false, .. });
-        let plan = json!({"dry_run":true,"target":target,"requests":requests,
+        let mut plan = json!({"dry_run":true,"target":target,"requests":requests,
             "would_read_baseline":matches!(self,Self::Check{..}),"would_save_baseline":save});
+        match self {
+            Self::Sailings { ship, month } => plan["target"] = json!({"ship":ship,"month":month}),
+            Self::Fares { cabin, days, .. } => {
+                plan["filters"] = json!({"guests":self.guests(),"cabin":cabin,"days":days})
+            }
+            Self::FareDrops {
+                cabin,
+                since,
+                limit,
+                ..
+            } => {
+                plan["filters"] =
+                    json!({"guests":self.guests(),"cabin":cabin,"since":since,"limit":limit})
+            }
+            Self::Check { fares: true, .. } => {
+                plan["filters"] = json!({"guests":self.guests(),"scope":"fares"})
+            }
+            Self::Check { fares: false, .. } => plan["filters"] = json!({"scope":"addons"}),
+            Self::Promotions(args) | Self::Addons(args) => {
+                let promos = matches!(self, Self::Promotions(_));
+                plan["filters"] = json!({"category":args.effective_category(promos), "available":args.available || promos,
+                    "product":args.product,"query":args.query});
+            }
+            Self::Version | Self::Ships => {}
+        }
         let lines = vec![
             format!("Dry run of {}. No requests or local changes.", self.name()),
             plan.to_string(),
@@ -136,12 +196,7 @@ impl Command {
         } else {
             let mut client = Client::new();
             if let Some(target) = target {
-                let guests = match self {
-                    Self::Fares { guests, .. } => *guests,
-                    Self::Check { guests, .. } => guests.unwrap_or(2),
-                    _ => 2,
-                };
-                let sailing = prices::get_sailing(&mut client, &target, guests)?;
+                let sailing = prices::get_sailing(&mut client, &target, self.guests())?;
                 self.trip_report(&mut client, &sailing, &now)?
             } else {
                 self.fleet_report(&mut client)?
@@ -322,12 +377,32 @@ fn check(
         )
     } else {
         format!(
-            "{} changes · {} price drops · {} items",
+            "{} listing updates · {} price drops · {} tracked",
             comparison.changes.len(),
             comparison.drops,
             comparison.tracked
         )
     }];
+    if comparison.no_longer_listed > 0 {
+        lines.push(format!(
+            "{} previously seen listings missing. Availability is unknown.",
+            comparison.no_longer_listed
+        ));
+    }
+    if comparison.ambiguous_items > 0 {
+        lines.push(format!(
+            "{} listings skipped because their matches are ambiguous.",
+            comparison.ambiguous_items
+        ));
+    }
+    if let Some(c) = &coverage
+        && !c.truncated_days.is_empty()
+    {
+        lines.push(format!(
+            "Incomplete excursion coverage on days {:?}.",
+            c.truncated_days
+        ));
+    }
     for change in &comparison.changes {
         let amount = change
             .drop_cents
@@ -350,9 +425,62 @@ fn check(
     if let Some(coverage) = coverage {
         data["coverage"] = json!(coverage);
     }
-    let report = Report::new(data, lines).for_sailing(sailing, &current.collected_at, fare)?;
+    let mut report = Report::new(data, lines).for_sailing(sailing, &current.collected_at, fare)?;
     if save {
-        state.write(&current)?;
+        report.pending = Some(state.stage(&current)?);
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::snapshot;
+    use std::io;
+
+    struct BrokenCollector(bool);
+
+    impl Write for BrokenCollector {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.0 {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::WriteZero.into())
+        }
+    }
+
+    #[test]
+    fn failed_write_or_flush_preserves_the_drop_for_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        let mut prices = snapshot();
+        State::at(&dir, &prices, true)
+            .unwrap()
+            .stage(&prices)
+            .unwrap()
+            .commit()
+            .unwrap();
+        prices.items[0].price_cents = Some(1600);
+
+        let attempt = || {
+            let state = State::at(&dir, &prices, true).unwrap();
+            let previous = state.read().unwrap();
+            let comparison = compare::compare(previous.as_ref(), &prices).unwrap();
+            assert_eq!(comparison.drops, 1);
+            let mut report = Report::new(json!(comparison), vec!["price drop".into()]);
+            report.pending = Some(state.stage(&prices).unwrap());
+            report
+        };
+        assert!(attempt().deliver(BrokenCollector(true), true).is_err());
+        assert!(attempt().deliver(BrokenCollector(false), false).is_err());
+        let mut sink = Vec::new();
+        attempt().deliver(&mut sink, true).unwrap();
+        let delivered: Value = serde_json::from_slice(&sink).unwrap();
+        assert_eq!(delivered["changes"][0]["drop_cents"], 399);
+        let saved = State::at(&dir, &prices, false).unwrap().read().unwrap();
+        assert_eq!(compare::compare(saved.as_ref(), &prices).unwrap().drops, 0);
+    }
 }

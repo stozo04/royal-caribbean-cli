@@ -60,6 +60,7 @@ pub struct Change<'a> {
     pub events: Vec<&'static str>,
     pub current: &'a Quote,
     pub previous_price_cents: Option<u64>,
+    pub previous_cruise_total_cents: Option<u64>,
     pub previous_promotion: Option<&'a str>,
     pub drop_cents: Option<u64>,
 }
@@ -166,6 +167,7 @@ pub fn compare<'a>(old: Option<&'a Snapshot>, new: &'a Snapshot) -> Result<Compa
         let prior = match previous.get(&k) {
             Some(None) => {
                 report.ambiguous_items += 1;
+                report.tracked -= 1;
                 continue;
             }
             Some(Some(before)) => Some(*before),
@@ -191,6 +193,8 @@ pub fn compare<'a>(old: Option<&'a Snapshot>, new: &'a Snapshot) -> Result<Compa
                     report.drops += 1;
                 } else if now > then {
                     events.push("price_increase");
+                } else if q.cruise_total_cents != p.cruise_total_cents {
+                    events.push("total_changed");
                 }
             }
             if p.promotion != q.promotion {
@@ -204,6 +208,7 @@ pub fn compare<'a>(old: Option<&'a Snapshot>, new: &'a Snapshot) -> Result<Compa
                 events,
                 current: q,
                 previous_price_cents: prior.and_then(|p| p.price_cents),
+                previous_cruise_total_cents: prior.and_then(|p| p.cruise_total_cents),
                 previous_promotion: prior.and_then(|p| p.promotion.as_deref()),
                 drop_cents,
             });
@@ -315,5 +320,25 @@ mod tests {
         assert_eq!(diff.drops, 0);
         assert_eq!(diff.ambiguous_items, 2);
         assert_eq!(diff.tracked, 0);
+        let resolved = compare(Some(&after), &before).unwrap();
+        assert_eq!(resolved.tracked, 0);
+        assert_eq!(resolved.ambiguous_items, 1);
+        assert!(resolved.changes.is_empty());
+    }
+
+    #[test]
+    fn only_the_total_changed_or_an_item_went_missing() {
+        let mut a = snapshot();
+        let mut b = snapshot();
+        a.items[0].cruise_total_cents = Some(5000);
+        b.items[0].cruise_total_cents = Some(4800);
+        let mut missing = a.items[0].clone();
+        missing.product_id = Some(22);
+        a.items.push(missing);
+        let diff = compare(Some(&a), &b).unwrap();
+        assert_eq!(diff.changes[0].events, ["total_changed"]);
+        assert_eq!(diff.changes[0].previous_cruise_total_cents, Some(5000));
+        assert_eq!(diff.no_longer_listed, 1);
+        assert_eq!(diff.drops, 0);
     }
 }

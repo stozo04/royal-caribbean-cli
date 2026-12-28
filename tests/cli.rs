@@ -165,3 +165,34 @@ fn version_is_machine_readable() {
     assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
     assert!(v.get("checked_at").is_none());
 }
+
+#[test]
+fn dry_run_distinguishes_calendar_occupancy_and_filters() {
+    let calendar = success(run(
+        &[
+            "sailings",
+            "--dry-run",
+            "--ship",
+            "Icon",
+            "--month",
+            "2099-01",
+        ],
+        None,
+    ));
+    assert_eq!(calendar["target"]["ship"], "Icon");
+    assert_eq!(calendar["target"]["month"], "2099-01");
+    for n in ["1", "4"] {
+        let check = success(run(
+            &["check", "--fares", "--guests", n, "--dry-run"],
+            Some("42"),
+        ));
+        assert_eq!(check["filters"]["guests"], n.parse::<u8>().unwrap());
+    }
+    let promos = success(run(
+        &["promos", "--dry-run", "--query", "drinks"],
+        Some("42"),
+    ));
+    assert_eq!(promos["filters"]["category"], "packages");
+    assert_eq!(promos["filters"]["query"], "drinks");
+    assert_eq!(promos["filters"]["available"], true);
+}

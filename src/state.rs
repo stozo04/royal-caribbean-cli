@@ -20,7 +20,19 @@ const IO_ERROR: Error =
 
 pub struct State {
     path: PathBuf,
-    _lock: Option<File>,
+    lock: Option<File>,
+}
+
+pub struct PendingSave {
+    temp: tempfile::NamedTempFile,
+    state: State,
+}
+
+impl PendingSave {
+    pub fn commit(self) -> Result<()> {
+        self.temp.persist(&self.state.path).map_err(|_| IO_ERROR)?;
+        Ok(())
+    }
 }
 
 fn verify(meta: &Metadata, dir: bool) -> Result<()> {
@@ -66,7 +78,7 @@ impl State {
         Self::at(&base.join(env!("CARGO_PKG_NAME")), snapshot, save)
     }
 
-    fn at(dir: &Path, snapshot: &Snapshot, save: bool) -> Result<Self> {
+    pub(crate) fn at(dir: &Path, snapshot: &Snapshot, save: bool) -> Result<Self> {
         let path = dir.join(snapshot.filename());
         if save {
             let mut builder = DirBuilder::new();
@@ -77,7 +89,7 @@ impl State {
         match dir.symlink_metadata() {
             Ok(meta) => verify(&meta, true)?,
             Err(e) if !save && e.kind() == ErrorKind::NotFound => {
-                return Ok(Self { path, _lock: None });
+                return Ok(Self { path, lock: None });
             }
             Err(_) => return Err(IO_ERROR),
         }
@@ -92,7 +104,7 @@ impl State {
         } else {
             None
         };
-        Ok(Self { path, _lock: lock })
+        Ok(Self { path, lock })
     }
 
     pub fn read(&self) -> Result<Option<Snapshot>> {
@@ -111,8 +123,8 @@ impl State {
             .map_err(|_| BAD_STATE)
     }
 
-    pub fn write(&self, snapshot: &Snapshot) -> Result<()> {
-        if self._lock.is_none()
+    pub fn stage(self, snapshot: &Snapshot) -> Result<PendingSave> {
+        if self.lock.is_none()
             || self.path.file_name().and_then(|s| s.to_str()) != Some(&snapshot.filename())
         {
             return Err(BAD_STATE);
@@ -125,8 +137,7 @@ impl State {
             .map_err(|_| IO_ERROR)?;
         temp.write_all(&bytes).map_err(|_| IO_ERROR)?;
         temp.as_file().sync_all().map_err(|_| IO_ERROR)?;
-        temp.persist(&self.path).map_err(|_| IO_ERROR)?;
-        Ok(())
+        Ok(PendingSave { temp, state: self })
     }
 }
 
@@ -144,7 +155,7 @@ mod tests {
         let data = snapshot();
         let reader = State::at(&dir, &data, false).unwrap();
         assert!(reader.read().unwrap().is_none());
-        assert!(reader.write(&data).is_err());
+        assert!(reader.stage(&data).is_err());
         assert!(!dir.exists());
     }
 
@@ -156,9 +167,11 @@ mod tests {
         let writer = State::at(&dir, &data, true).unwrap();
         assert!(State::at(&dir, &data, true).is_err());
         assert!(writer.read().unwrap().is_none());
-        writer.write(&data).unwrap();
+        writer.stage(&data).unwrap().commit().unwrap();
         data.items[0].price_cents = Some(4200);
-        writer.write(&data).unwrap();
+        let writer = State::at(&dir, &data, true).unwrap();
+        writer.stage(&data).unwrap().commit().unwrap();
+        let writer = State::at(&dir, &data, true).unwrap();
         assert_eq!(writer.read().unwrap().unwrap().items, data.items);
         #[cfg(unix)]
         {
@@ -174,7 +187,8 @@ mod tests {
         let temp = tempdir().unwrap();
         let data = snapshot();
         let state = State::at(&temp.path().join("prices"), &data, true).unwrap();
-        state.write(&data).unwrap();
+        state.stage(&data).unwrap().commit().unwrap();
+        let state = State::at(&temp.path().join("prices"), &data, true).unwrap();
         fs::write(&state.path, b"{").unwrap();
         assert!(state.read().is_err());
         assert_eq!(fs::read(&state.path).unwrap(), b"{");

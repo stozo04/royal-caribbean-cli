@@ -198,6 +198,9 @@ fn ship(s: &str) -> std::result::Result<String, &'static str> {
 }
 
 pub fn parse_date(s: &str) -> Option<Date> {
+    if s.len() != 10 {
+        return None;
+    }
     Date::parse(s, format_description!("[year]-[month]-[day]")).ok()
 }
 
@@ -234,5 +237,6 @@ mod tests {
         }
         assert!(date("2028-02-29").is_ok());
         assert!(month("2029-13").is_err());
+        assert!(month("+2028-03").is_err());
     }
 }
