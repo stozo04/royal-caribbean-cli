@@ -26,6 +26,12 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Check proxy and CA configuration locally, without selecting a trip
+    Doctor {
+        /// Also complete one MCP handshake, only where access is allowed
+        #[arg(long)]
+        online: bool,
+    },
     /// List Royal Caribbean ships with their public lookup codes
     Ships,
     /// Find sailing IDs for a ship

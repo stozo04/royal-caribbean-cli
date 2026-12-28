@@ -5,6 +5,7 @@ mod client;
 mod compare;
 mod error;
 mod fares;
+mod network;
 mod prices;
 mod report;
 mod state;
@@ -21,6 +22,12 @@ fn fail(error: Error, json: bool) -> ExitCode {
     if json {
         eprintln!("{}", json!({"schema_version":SCHEMA,"error":error}));
     } else {
+        if let Some(stage) = error.stage {
+            eprint!("[{stage}] ");
+        }
+        if let Some(status) = error.http_status {
+            eprint!("HTTP {status}. ");
+        }
         eprintln!("{}", error.message);
     }
     ExitCode::from(error.code)

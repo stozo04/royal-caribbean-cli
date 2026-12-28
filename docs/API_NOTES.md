@@ -21,6 +21,14 @@ The synchronous client in `src/client.rs` uses [MCP Streamable HTTP](https://mod
 
 The public [example sailing](https://cruisemeter.com/sailing/2246) illustrates the distinction between onboard prices and advance prices. A per-ship price history is not a specific departure’s history. Local comparisons use only that sailing’s saved observations. The provider’s [methodology](https://cruisemeter.com/data/methodology) explains cabin pricing.
 
+## Connectivity
+
+[CruiseMeter](https://cruisemeter.com/ai-assistants) documents anonymous lookups for clients that support remote MCP. The service can still reject a request. A successful local configuration check proves neither network access nor provider authorization.
+
+`doctor --online` uses the same transport and client identity as price queries. It sends an [MCP initialization POST](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) to `https://api.cruisemeter.com/mcp` with protocol version `2025-06-18` and `Accept: application/json, text/event-stream`. It checks the response ID, negotiated version and tools capability before sending `notifications/initialized`. It never requests a catalog or a sailing. GET or HEAD is not a substitute for initialization.
+
+For an HTTP proxy the first step is CONNECT to `api.cruisemeter.com:443`. A rejected tunnel ends the check before the destination TLS handshake. If that handshake succeeds and the subsequent POST returns 403, the status alone cannot identify whether the service or a TLS-inspecting intermediary denied access. Stop there. Confirm policy with the network operator and, if appropriate, CruiseMeter. Do not change client identity, route, authentication or trust settings to get around a denial.
+
 ## Maintenance
 
 If an upstream schema changes, verify the published tool descriptions and reproduce the issue with a public example. Build a small fictional test before changing the affected Rust parser. Keep dates with no matching departure, null cabin quotes and limited excursion coverage distinct. Never add raw responses, private trips or credentials to tests. No captured sessions are needed.

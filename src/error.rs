@@ -7,6 +7,10 @@ pub struct Error {
     pub code: u8,
     pub kind: &'static str,
     pub message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
 }
 
 impl Error {
@@ -15,7 +19,19 @@ impl Error {
             code,
             kind,
             message,
+            stage: None,
+            http_status: None,
         }
+    }
+
+    pub fn at(mut self, stage: &'static str) -> Self {
+        self.stage = Some(stage);
+        self
+    }
+
+    pub fn status(mut self, code: u16) -> Self {
+        self.http_status = Some(code);
+        self
     }
 
     pub const fn usage(message: &'static str) -> Self {
@@ -42,7 +58,7 @@ impl Error {
         Self::new(
             2,
             "network",
-            "Could not reach CruiseMeter over HTTPS. Check connectivity and try again later.",
+            "The HTTPS request failed. Check the approved network settings with doctor.",
         )
     }
 }

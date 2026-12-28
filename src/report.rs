@@ -91,6 +91,7 @@ impl Report {
 impl Command {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Doctor { .. } => "doctor",
             Self::Ships => "ships",
             Self::Sailings { .. } => "sailings",
             Self::Promotions(_) => "promotions",
@@ -141,13 +142,14 @@ impl Command {
             Self::FareDrops { .. } => tools.push(Tool::FareDrops.name()),
             _ => {}
         }
-        if !tools.is_empty() {
+        if !tools.is_empty() || matches!(self, Self::Doctor { online: true }) {
             requests.push(json!({"method":"POST","url":MCP,"initialize":true,"tools":tools}));
         }
         let save = matches!(self, Self::Check { no_save: false, .. });
         let mut plan = json!({"dry_run":true,"target":target,"requests":requests,
             "would_read_baseline":matches!(self,Self::Check{..}),"would_save_baseline":save});
         match self {
+            Self::Doctor { online } => plan["filters"] = json!({"online":online}),
             Self::Sailings { ship, month } => plan["target"] = json!({"ship":ship,"month":month}),
             Self::Fares { cabin, days, .. } => {
                 plan["filters"] = json!({"guests":self.guests(),"cabin":cabin,"days":days})
@@ -194,7 +196,7 @@ impl Command {
                 vec![format!("royal-caribbean-cli {version}")],
             )
         } else {
-            let mut client = Client::new();
+            let mut client = Client::new()?;
             if let Some(target) = target {
                 let sailing = prices::get_sailing(&mut client, &target, self.guests())?;
                 self.trip_report(&mut client, &sailing, &now)?
@@ -210,6 +212,33 @@ impl Command {
 
     fn fleet_report(&self, client: &mut Client) -> Result<Report> {
         match self {
+            Self::Doctor { online } => {
+                let handshake = if *online {
+                    client.initialize()?;
+                    "initialized"
+                } else {
+                    "not_checked"
+                };
+                let lines = vec![
+                    format!(
+                        "Route: {}. Proxy required: {}.",
+                        client.info.proxy, client.info.proxy_required
+                    ),
+                    format!(
+                        "TLS verification required. Trust store: {}.",
+                        client.info.trust_store
+                    ),
+                    if *online {
+                        "MCP initialized. No price tools called.".to_owned()
+                    } else {
+                        "Offline check only. MCP access was not tested.".to_owned()
+                    },
+                ];
+                Ok(Report::new(
+                    json!({"network":client.info, "mcp":handshake}),
+                    lines,
+                ))
+            }
             Self::Ships => {
                 let ships = calendar::ships(client)?;
                 let mut lines: Vec<_> = ships

@@ -2,11 +2,13 @@
 
 Check public pre-cruise offers for one sailing from a terminal or an agent. One Rust executable runs on a laptop, a Linux host or a container. It needs no browser, password, reservation number or API key.
 
-[Download a release](https://github.com/stozo04/royal-caribbean-cli/releases/latest) · [ClawHub skill](https://clawhub.ai/stozo04/royal-caribbean-cli) · [JSON contract](docs/MACHINE_CONTRACT.md) · [Security](SECURITY.md)
+[Download a release](https://github.com/stozo04/royal-caribbean-cli/releases/latest) · [ClawHub skill](https://clawhub.ai/stozo04/skills/royal-caribbean-cli) · [JSON contract](docs/MACHINE_CONTRACT.md) · [Security](SECURITY.md)
 
 The CLI uses [CruiseMeter’s public data for assistants](https://cruisemeter.com/ai-assistants). It is independent of Royal Caribbean and CruiseMeter. Public prices can differ from your account, loyalty offers or final checkout. Confirm with Royal Caribbean before you buy or change anything.
 
 ## First check
+
+On a managed server, [check proxy and certificate settings](#managed-networks) first.
 
 For example, try [Icon of the Seas on June 5, 2027](https://cruisemeter.com/sailing/2246). Substitute your own ship and departure date.
 
@@ -67,7 +69,7 @@ For Linux, this example runs as your own user and checks the downloaded archive 
     *) echo "Build from source on this architecture" >&2; exit 1 ;;
   esac
   file="royal-caribbean-cli-linux-$arch.tar.gz"
-  base=https://github.com/stozo04/royal-caribbean-cli/releases/download/v0.1.0
+  base=https://github.com/stozo04/royal-caribbean-cli/releases/download/v0.1.1
   work=$(mktemp -d)
   cd "$work"
   curl -fLsS --proto '=https' --proto-redir '=https' -O "$base/$file" -O "$base/SHA256SUMS"
@@ -81,19 +83,35 @@ For Linux, this example runs as your own user and checks the downloaded archive 
 Ensure `$HOME/.local/bin` is on the agent’s `PATH`. Alternatively, use [Rust](https://rust-lang.org/install) and a native build toolchain.
 
 ```sh
-cargo install --locked --git https://github.com/stozo04/royal-caribbean-cli --tag v0.1.0
+cargo install --locked --git https://github.com/stozo04/royal-caribbean-cli --tag v0.1.1
 ```
 
 ## OpenClaw
 
-Install the binary **on the same host as the agent**, then install the [skill](SKILL.md).
+Put the binary on the Gateway’s PATH. [Sandboxed agents also need it in the container](https://docs.openclaw.ai/tools/skills). In the agent’s workspace, use the [OpenClaw CLI](https://docs.openclaw.ai/cli/skills) to install and check the [skill](SKILL.md).
 
 ```sh
-clawhub install royal-caribbean-cli
 royal-caribbean-cli version --json
+openclaw skills install @stozo04/royal-caribbean-cli --version 0.1.1
+openclaw skills info royal-caribbean-cli --json
 ```
 
-The ClawHub bundle contains instructions and reference docs. It does not install an executable, change schedules or set up accounts. Try asking your agent “Check drink package promotions on my sailing, show the per-guest amount and price for the whole cruise, and tell me when the source checked.”
+Look for `eligible: true`. The ClawHub bundle contains instructions and reference docs. It does not install an executable, change schedules or set up accounts. Try asking your agent “Check drink package promotions on my sailing, show the per-guest amount and price for the whole cruise, and tell me when the source checked.”
+
+## Managed networks
+
+Version 0.1.1 supports HTTP and HTTPS CONNECT proxies. Keep the proxy and trusted CA settings supplied by your operator. Where a proxy is mandatory, ensure the **agent process** inherits `ROYAL_CARIBBEAN_REQUIRE_PROXY=1` for every invocation. This prevents a direct connection if the process loses its proxy setting.
+
+```sh
+export ROYAL_CARIBBEAN_REQUIRE_PROXY=1
+royal-caribbean-cli doctor --json
+```
+
+This local check reads the route and trusted roots. It prints no proxy addresses, credentials or certificate paths. Expect `network.proxy` to be `http_connect` for an `http://` proxy in `HTTPS_PROXY`. The price connection still requires HTTPS and a verified certificate for the destination. See [proxy selection and CA files](SECURITY.md#managed-networks).
+
+Only where approved, `royal-caribbean-cli doctor --online --json` tests the [MCP handshake](docs/API_NOTES.md#connectivity). It sends no sailing or price request. A successful handshake does not guarantee access to price tools.
+
+**If a request receives HTTP 403, stop.** A `proxy_connect` error means the tunnel failed. An `access_denied` error means the HTTPS request received a denial from the service or a network intermediary. Ask the operator to verify the destination, method, time and status. Contact [CruiseMeter](https://cruisemeter.com/ai-assistants) if the operator confirms that it forwarded the request. Keep the approved route and certificate verification intact. Never use an alternate route, manufacture a baseline or interpret an access error as zero offers.
 
 ## Development
 
@@ -104,4 +122,4 @@ cargo test --locked
 cargo build --locked --release
 ```
 
-Tests use fictional data and temporary state. See [provider notes](docs/API_NOTES.md) and [release instructions](RELEASING.md). Source is [MIT licensed](LICENSE).
+Tests use fictional data and temporary state. Network tests require loopback sockets and never forward a request. See [provider notes](docs/API_NOTES.md) and [release instructions](RELEASING.md). Source is [MIT licensed](LICENSE).

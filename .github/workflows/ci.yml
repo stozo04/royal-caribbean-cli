@@ -70,6 +70,7 @@ jobs:
           mkdir -p package dist
           cp "target/$TARGET/release/$exe" LICENSE README.md SECURITY.md package/
           "package/$exe" version --json
+          ROYAL_CARIBBEAN_REQUIRE_PROXY=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=localhost no_proxy=localhost "package/$exe" doctor --json
           "package/$exe" check --sailing 42 --dry-run --json
           if [[ "$RUNNER_OS" == Linux ]]; then
             file "package/$exe" | grep -E 'statically linked|static-pie linked'

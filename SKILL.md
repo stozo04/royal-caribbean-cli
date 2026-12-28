@@ -19,12 +19,26 @@ metadata:
       - name: ROYAL_CARIBBEAN_SAILING_ID
         required: false
         description: "Public CruiseMeter sailing ID for a default trip. Never a reservation number."
+      - name: ROYAL_CARIBBEAN_REQUIRE_PROXY
+        required: false
+        description: "Use 1 on managed networks to require an operator-provided proxy."
+      - name: HTTPS_PROXY
+        required: false
+        description: "Operator-provided CONNECT route. Never request, display or log its value."
+      - name: SSL_CERT_FILE
+        required: false
+        description: "Operator-managed PEM root bundle for verified TLS."
+      - name: SSL_CERT_DIR
+        required: false
+        description: "Operator-managed directories of trusted PEM roots."
     permissions:
       network:
         - "HTTPS GET to cruisemeter.com for the Royal Caribbean ship directory and public sailing calendars."
         - "HTTPS POST to api.cruisemeter.com/mcp for initialization and anonymous sailing, add-on, fare history and fare drop reads."
+        - "Connections may use the host's HTTPS_PROXY or ALL_PROXY, including lowercase forms. Conflicting NO_PROXY exclusions stop the request."
       files.read:
         - "check reads the previous price baseline for this trip in the OS user data directory."
+        - "doctor and online commands may read the system trust store or the operator's SSL_CERT_FILE and SSL_CERT_DIR."
       files.write:
         - "check saves the current baseline, temporary file and lock in the OS user data directory unless --no-save or --dry-run is supplied."
 ---
@@ -36,6 +50,10 @@ Use this skill for an explicit request to check Royal Caribbean prices or an alr
 ## Check setup
 
 Run `royal-caribbean-cli version --json`. This skill contains docs only. If the binary is missing, direct the operator to [the release archives and checksums](https://github.com/stozo04/royal-caribbean-cli/releases/latest) or the [installation guide](https://github.com/stozo04/royal-caribbean-cli#installation) for the agent host.
+
+For a managed network, use 0.1.1 or later. If the host requires a proxy, require `ROYAL_CARIBBEAN_REQUIRE_PROXY=1` for every command. Run `royal-caribbean-cli doctor --json` for an offline settings check. Leave network policy and trust roots under operator control. Do not print environment values. The optional `doctor --online` performs only an MCP handshake where permitted.
+
+On HTTP 403 or other access denial, stop. Report the error kind, stage and status. Never retry by changing the route or identity, weakening TLS, or using another source. Do not fabricate or modify any baseline after a failed check.
 
 ## Choose the sailing
 

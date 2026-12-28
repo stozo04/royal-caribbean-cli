@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn taxes_are_included_and_null_is_never_a_zero_fare() {
-        let mut client = Client::new();
+        let mut client = Client::with_network(crate::network::Network::test_policy());
         let trip = sailing();
         let all = prices(&mut client, &trip, None, None).unwrap();
         assert_eq!(all.len(), 2);
