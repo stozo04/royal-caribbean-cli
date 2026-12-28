@@ -1,0 +1,93 @@
+name: Rust checks and binaries
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - platform: macos-aarch64
+            os: macos-15
+            target: aarch64-apple-darwin
+          - platform: macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+          - platform: windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --target "$TARGET"
+          rustup default stable
+
+      - name: Install the static Linux toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y musl-tools
+
+      - name: Check formatting, lint and run offline tests
+        shell: bash
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+          cargo test --locked --target "$TARGET"
+
+      - name: Build and smoke-test the release binary
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          exe=royal-caribbean-cli
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          mkdir -p package dist
+          cp "target/$TARGET/release/$exe" LICENSE README.md SECURITY.md package/
+          "package/$exe" version --json
+          "package/$exe" check --sailing 42 --dry-run --json
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            file "package/$exe" | grep -E 'statically linked|static-pie linked'
+          fi
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            tar -czf "dist/royal-caribbean-cli-$PLATFORM.tar.gz" -C package "$exe" LICENSE README.md SECURITY.md
+          fi
+
+      - name: Archive the Windows build
+        if: github.event_name != 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path package/* -DestinationPath "dist/royal-caribbean-cli-$env:PLATFORM.zip"
+
+      - name: Upload tested archive
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
